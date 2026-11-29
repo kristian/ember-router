@@ -1,4 +1,4 @@
-// our tool writes a clean JSON stream to stdout, however ember-zli
+// our tool writes a clean packet stream to stdout, however ember-zli
 // uses winston for logging, which pollutes stdout with log messages.
 // to avoid that, we patch winston used by ember-zli to either use a
 // null transport / logger or write to stderr for verbose logging.
@@ -12,18 +12,25 @@ const emberZliPath = requireHere.resolve('ember-zli');
 const requireFromEmberZli = createRequire(emberZliPath);
 const winston = requireFromEmberZli('winston');
 
-const debugLog = process.argv.findIndex(arg => arg.startsWith('-v')) >= 0;
+let emberConsole;
+export function setEmberLogLevel(logger, level) {
+  emberConsole = logger.transports.find(transport => transport instanceof winston.transports.Console);
+  emberConsole.level = level === 'warn' ? 'warning' : level;
+}
 
 // patch winston used by ember-zli
 if (winston.transports.Console) {
   const ConsoleTransport = winston.transports.Console,
     originalLog = ConsoleTransport.prototype.log;
-  ConsoleTransport.prototype.log = !debugLog ? function(info, cb) {
+  ConsoleTransport.prototype.log = function(info, cb) {
+    if (this !== emberConsole) {
       typeof cb === 'function' && cb();
-  } : function(...args) {
+      return;
+    }
+
     this.forceConsole = true; // force to use _consoleLog instead of console._stdout
     this._consoleLog = this._consoleError; // redirect to stderr
-    originalLog.apply(this, args);
+    originalLog.call(this, info, cb);
   };
 }
 

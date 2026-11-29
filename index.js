@@ -8,7 +8,9 @@ import packageJson from './package.json' with { type: 'json' };
 import { decodePackets, encodePacket } from './packet-codec.js';
 import { decodeSendPacket, encodePacketBytes, readPacketBytes } from './packet-io.js';
 import { openRequestSocket } from './request-socket.js';
+import { setEmberLogLevel } from './silence-ember-zli.js';
 import { attachNetwork, capture, openRouter, resetRouter, answerCoordinatorRequests, sendPacket, SLStatus, Zcl } from './router.js';
+import { logger as emberLogger } from 'ember-zli';
 
 function integer(min, max) {
     return value => {
@@ -34,7 +36,12 @@ function manufacturer(value) {
     return typeof code === 'number' ? code : integer(0, 0xffff)(value);
 }
 
-function writeLog(level, message, namespace) {
+const logLevels = ['error', 'warn', 'info', 'debug'];
+
+function writeLog(level, message, namespace, threshold = program.opts().logLevel) {
+    if (logLevels.indexOf(level === 'warning' ? 'warn' : level) > logLevels.indexOf(threshold)) {
+        return;
+    }
     const text = typeof message === 'function' ? message() : message;
     const prefix = typeof namespace === 'string' ? `${level} ${namespace}` : level;
     process.stderr.write(`${prefix}: ${text}\n`);
@@ -178,18 +185,10 @@ async function run(options, mode, packet) {
     const { signal } = stop;
     const interrupt = () => stop.abort();
     const brokenPipe = error => stop.abort(error);
-    const log = (level, message, namespace) => {
-        // EZSP debug traces may contain the join key in raw command bytes.
-        if (join && level === 'debug') {
-            return;
-        }
-
-        const alwaysLog = level === 'error' || level === 'warning' || level === 'warn';
-        const minimumVerbosity = level === 'debug' ? 2 : 1;
-        if (alwaysLog || options.verbose >= minimumVerbosity) {
-            writeLog(level, message, namespace);
-        }
-    };
+    // EZSP debug traces may contain the join key in raw command bytes.
+    const adapterLogLevel = join && options.logLevel === 'debug' ? 'info' : options.logLevel;
+    const log = (level, message, namespace) => writeLog(level, message, namespace, adapterLogLevel);
+    setEmberLogLevel(emberLogger, adapterLogLevel);
 
     let networkId;
     const connect = async () => {
@@ -361,7 +360,7 @@ const program = new Command().name('ember-router').version(packageJson.version)
     .option('-r, --rtscts', 'Use RTS/CTS flow control', false)
     .option('-m, --manufacturer-code <code>', 'ZCL manufacturer enum name, decimal or hex', manufacturer, Zcl.ManufacturerCode.SILICON_LABORATORIES)
     .option('--timeout <ms>', 'Network and scan callback timeout', integer(100, 300_000), 45000)
-    .option('-v, --verbose', 'Increase diagnostic verbosity', (_, count) => count + 1, 0);
+    .addOption(new Option('--log-level <level>', 'Minimum severity for stderr logs').choices(logLevels).default('warn'));
 
 program.hook('preAction', (_program, command) => {
     if (!['encode', 'decode'].includes(command.name()) && !command.optsWithGlobals().path) {
