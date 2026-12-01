@@ -18,6 +18,7 @@ ember-router run -p <path> [options]
 ember-router read -p <path> [options]
 ember-router write -p <path> [options]
 ember-router reset -p <path> --yes [options]
+ember-router tokens -p <path> [options]
 ember-router encode
 ember-router decode
 ```
@@ -76,6 +77,13 @@ Use `--log-level info` to print the adapter's EUI64, also called EUID, on stderr
 - `--preserve-frame-counters` keeps the outgoing network and APS frame counter tokens.
 - `--preserve-boot-counter` keeps the stack boot counter token.
 
+#### Back up tokens
+
+`ember-router tokens -p <path>` reads the adapter's NVM3 tokens and writes them as a hex string, in the same format as `ember-zli stack token backup` (and restorable with `ember-zli stack token restore`). The backup carries the adapter's identity (EUI-64, short address, PAN) and the outgoing network and APS frame counters, which ViLocal's active-sniffing mode uses to build and sign frames. Keep the backup private: it contains the network key.
+
+- `-o, --out <file>` writes the hex backup to a file (default: stdout).
+- Use `--log-level info` to print the adapter's EUI64 on stderr.
+
 ### Examples
 
 ```sh
@@ -96,6 +104,9 @@ ember-router write -p tcp://192.168.1.42:6638 < requests.bin > capture.bin
 
 # Leave network, reset the adapter and print the EUI64
 ember-router reset -p tcp://192.168.1.42:6638 --yes --log-level info
+
+# Back up the adapter's NVM3 tokens for ViLocal active sniffing
+ember-router tokens -p tcp://192.168.1.42:6638 -o router_tokens_backup.nvm3
 ```
 
 ## Binary packet format

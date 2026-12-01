@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { addAbortListener, once } from 'node:events';
+import { writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,7 +10,7 @@ import { decodePackets, encodePacket } from './packet-codec.js';
 import { decodeSendPacket, encodePacketBytes, readPacketBytes } from './packet-io.js';
 import { openRequestSocket } from './request-socket.js';
 import { setEmberLogLevel } from './silence-ember-zli.js';
-import { attachNetwork, capture, openRouter, resetRouter, answerCoordinatorRequests, sendPacket, SLStatus, Zcl } from './router.js';
+import { attachNetwork, capture, openRouter, resetRouter, exportTokens, answerCoordinatorRequests, sendPacket, SLStatus, Zcl } from './router.js';
 import { logger as emberLogger } from 'ember-zli';
 
 function integer(min, max) {
@@ -199,7 +200,7 @@ async function run(options, mode, packet) {
         let captureReady = !networkId;
         try {
             sessionSignal.throwIfAborted();
-            if (mode !== 'reset') {
+            if (mode !== 'reset' && mode !== 'tokens') {
                 ezsp.on('stackStatus', status => {
                     if (status === SLStatus.NETWORK_DOWN) {
                         disconnected.abort(new Error('Network went down.'));
@@ -287,6 +288,17 @@ async function run(options, mode, packet) {
             const eui64 = await resetRouter(session.ezsp, options, session.signal);
             writeLog('info', 'Reset NVM3 tokens.');
             writeLog('info', `Adapter EUI64: ${eui64}`);
+            return;
+        }
+        if (mode === 'tokens') {
+            const { eui64, tokens } = await exportTokens(session.ezsp, session.signal);
+            writeLog('info', `Adapter EUI64: ${eui64}`);
+            if (options.out) {
+                writeFileSync(options.out, tokens, 'utf8');
+                writeLog('info', `Wrote NVM3 token backup to ${options.out}`);
+            } else {
+                process.stdout.write(`${tokens}\n`);
+            }
             return;
         }
         if (join) {
@@ -442,6 +454,10 @@ program.command('reset').description('Leave the saved network and reset NVM3 tok
         }
         return run(options, 'reset');
     });
+
+program.command('tokens').description('Back up the adapter NVM3 tokens (ember-zli format) for ViLocal active sniffing')
+    .option('-o, --out <file>', 'Write the hex token backup to a file (default: stdout)')
+    .action((_options, command) => run(command.optsWithGlobals(), 'tokens'));
 
 try {
     await program.parseAsync();

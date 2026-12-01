@@ -17,3 +17,6 @@ node_modules
 
 #!.yarn/cache
 .pnp.*
+
+# NVM3 token backups carry the network key — never commit them
+*.nvm3
