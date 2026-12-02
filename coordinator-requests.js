@@ -3,6 +3,8 @@ const IDENTIFY = 0x0003;
 const THERMOSTAT = 0x0201;
 const READ_ATTRIBUTES = 0x00;
 const IDENTIFY_EXTENSION = 0x4000;
+const COORDINATOR = 0x0000;
+const HA_PROFILE = 0x0104;
 
 function word(value) {
     const bytes = Buffer.alloc(2);
@@ -146,5 +148,27 @@ export function createCoordinatorResponder(manufacturerCode) {
             ? (manufacturerSpecific ? 0x84 : 0x82)
             : (manufacturerSpecific ? 0x83 : 0x81);
         return response(0x0b, Buffer.from([command, unsupported]));
+    };
+}
+
+// Answers one received APS message the way `--answer-coordinator-requests` does, however it was received: only
+// requests from the coordinator to the router's Home Automation endpoint are answered. Returns the answer to send
+// back, or undefined.
+export function createRequestResponder(manufacturerCode, { endpoint = 1, profileId = HA_PROFILE } = {}) {
+    const reply = createCoordinatorResponder(manufacturerCode);
+    return ({ sender, profileId: requestProfileId, sourceEndpoint, destinationEndpoint, clusterId, payload }) => {
+        if (sender !== COORDINATOR || requestProfileId !== profileId || destinationEndpoint !== endpoint ||
+            !(sourceEndpoint >= 1 && sourceEndpoint <= 240)) {
+            return;
+        }
+        const answer = reply(clusterId, payload);
+        return answer && {
+            destination: sender,
+            sourceEndpoint: endpoint,
+            destinationEndpoint: sourceEndpoint,
+            profileId,
+            clusterId,
+            ...answer,
+        };
     };
 }

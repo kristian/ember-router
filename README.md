@@ -186,6 +186,22 @@ const counter = tokenData(tokens, NVM3KEY_STACK_NONCE_COUNTER).readUInt32LE(0); 
 
 Importing this module does not load the Zigbee stack.
 
+### Coordinator requests in Node.js
+
+`ember-router/coordinator-requests` exports the answers of `--answer-coordinator-requests`, so a tool that receives the router's messages some other way can answer them the same way:
+
+```js
+import { createRequestResponder } from 'ember-router/coordinator-requests';
+
+const respond = createRequestResponder(0x10f2); // the manufacturer code passed with -m
+const answer = respond({ sender: 0x0000, profileId: 0x0104, sourceEndpoint: 1, destinationEndpoint: 1, clusterId: 0x0000, payload });
+```
+
+- `createRequestResponder(manufacturerCode, { endpoint, profileId })` returns a function that takes one received APS message and returns the answer to send back, or `undefined`. It answers only requests from the coordinator to the router endpoint (default `1`, Home Automation profile `0x0104`) from a source endpoint between 1 and 240. An answer has `destination`, `sourceEndpoint`, `destinationEndpoint`, `profileId`, `clusterId`, the ZCL `payload`, and `reportingConfigured` when it accepts the Power Source reporting configuration.
+- `createCoordinatorResponder(manufacturerCode)` returns the underlying function that takes a cluster ID and ZCL payload, without checking the sender or endpoints.
+
+Each function keeps its own Identify countdown. Importing this module does not load the Zigbee stack.
+
 ### Read an attribute
 
 Read the occupied heating setpoint (`0x0012`) from short address `0x1234`, endpoint `1`, profile `0x0104`, and cluster `0x0201`.

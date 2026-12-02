@@ -1,6 +1,6 @@
 import './silence-ember-zli.js';
 import { createRequire } from 'node:module';
-import { createCoordinatorResponder } from './coordinator-requests.js';
+import { createRequestResponder } from './coordinator-requests.js';
 import { validateSendPacket } from './packet-io.js';
 import {
     emberNetworkConfig,
@@ -437,7 +437,7 @@ export function capture(ezsp, emit) {
 }
 
 export function answerCoordinatorRequests(ezsp, { manufacturerCode, timeout, signal, log }) {
-    const reply = createCoordinatorResponder(manufacturerCode);
+    const respond = createRequestResponder(manufacturerCode, routerEndpoint);
     const configured = Promise.withResolvers();
     configured.promise.catch(() => {});
     let pending = Promise.resolve();
@@ -448,14 +448,12 @@ export function answerCoordinatorRequests(ezsp, { manufacturerCode, timeout, sig
     signal.throwIfAborted();
     const unsubscribe = observeAps(ezsp, (type, frame, _lqi, sender, payload) => {
         const directed = type === EmberIncomingMessageType.UNICAST || type === EmberIncomingMessageType.UNICAST_REPLY;
-        if (signal.aborted || !directed || sender !== ZSpec.COORDINATOR_ADDRESS ||
-            frame.profileId !== routerEndpoint.profileId || frame.destinationEndpoint !== routerEndpoint.endpoint ||
-            frame.sourceEndpoint < 1 || frame.sourceEndpoint > 240 || queued >= 8) {
+        if (signal.aborted || !directed || queued >= 8) {
             return;
         }
 
-        const { clusterId, sourceEndpoint } = frame;
-        const answer = reply(clusterId, payload);
+        const { profileId, sourceEndpoint, destinationEndpoint, clusterId } = frame;
+        const answer = respond({ sender, profileId, sourceEndpoint, destinationEndpoint, clusterId, payload });
         if (!answer) {
             return;
         }
@@ -464,13 +462,7 @@ export function answerCoordinatorRequests(ezsp, { manufacturerCode, timeout, sig
         pending = pending.then(async () => {
             signal.throwIfAborted();
             tag = 0x80 | ((tag + 1) & 0x7f);
-            await sendPacket(ezsp, {
-                destination: sender,
-                sourceEndpoint: routerEndpoint.endpoint,
-                destinationEndpoint: sourceEndpoint,
-                clusterId,
-                payload: answer.payload,
-            }, tag, timeout, signal);
+            await sendPacket(ezsp, answer, tag, timeout, signal);
             if (answer.reportingConfigured) {
                 configured.resolve();
             }

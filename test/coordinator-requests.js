@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
-import { createCoordinatorResponder } from '../coordinator-requests.js';
+import { createCoordinatorResponder, createRequestResponder } from '../coordinator-requests.js';
 import { capture, registerRouterEndpoints, answerCoordinatorRequests, sendPacket, SLStatus } from '../router.js';
 
 const basicFrame = { profileId: 0x0104, clusterId: 0, sourceEndpoint: 1, destinationEndpoint: 1 };
@@ -86,6 +86,29 @@ test('uses the request manufacturer for the inactive Identify read only', () => 
     const readMixed = Buffer.from('042112360000400140', 'hex');
     assert.equal(reply(3, readUnknown), undefined);
     assert.equal(reply(3, readMixed), undefined);
+});
+
+test('answers only coordinator requests to the router endpoint, back to the requesting endpoint', () => {
+    const respond = createRequestResponder(manufacturerCode);
+    const basicRead = { sender: 0, ...basicFrame, payload: request };
+    assert.deepEqual(respond(basicRead), {
+        destination: 0,
+        sourceEndpoint: 1,
+        destinationEndpoint: 1,
+        profileId: 0x0104,
+        clusterId: 0,
+        payload: response,
+        reportingConfigured: false,
+    });
+    assert.equal(respond({ ...basicRead, sourceEndpoint: 2 }).destinationEndpoint, 2);
+    for (const ignored of [{ sender: 0x1234 }, { profileId: 0xc05e }, { destinationEndpoint: 2 }, { sourceEndpoint: 0 },
+        { sourceEndpoint: 241 }, { clusterId: 0xaabb }]) {
+        assert.equal(respond({ ...basicRead, ...ignored }), undefined);
+    }
+
+    const otherEndpoint = createRequestResponder(manufacturerCode, { endpoint: 2 });
+    assert.equal(otherEndpoint(basicRead), undefined);
+    assert.equal(otherEndpoint({ ...basicRead, destinationEndpoint: 2 }).sourceEndpoint, 2);
 });
 
 test('filters directed ZCL requests from the coordinator and keeps streaming them', async t => {
