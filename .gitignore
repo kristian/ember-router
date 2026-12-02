@@ -20,3 +20,5 @@ node_modules
 
 # NVM3 token backups carry the network key — never commit them
 *.nvm3
+*.log
+package.tgz
