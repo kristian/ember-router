@@ -31,7 +31,6 @@ const { AdapterTransport } = requireEmber('zigbee-herdsman/dist/adapter/transpor
 const { DEFAULT_STACK_CONFIG } = requireEmber('zigbee-herdsman/dist/adapter/ember/adapter/emberAdapter.js');
 const { STACK_PROFILE_ZIGBEE_PRO } = requireEmber('zigbee-herdsman/dist/adapter/ember/consts.js');
 const { EZSP_EXTENDED_PARAMETERS_INDEX, EZSP_MAX_FRAME_LENGTH } = requireEmber('zigbee-herdsman/dist/adapter/ember/ezsp/consts.js');
-const { EmberTokensManager } = requireEmber('zigbee-herdsman/dist/adapter/ember/adapter/tokensManager.js');
 
 export { SLStatus, Zcl };
 
@@ -381,14 +380,6 @@ export async function resetRouter(ezsp, options, signal) {
     signal.throwIfAborted();
     await ezsp.ezspTokenFactoryReset(options.preserveFrameCounters, options.preserveBootCounter);
     return eui64.replace(/^0x/i, '');
-}
-
-export async function exportTokens(ezsp, signal) {
-    signal.throwIfAborted();
-    const eui64 = (await ezsp.ezspGetEui64()).replace(/^0x/i, '');
-    // same wire format as `ember-zli stack token backup`: the hex of the NVM3 token blob
-    const tokens = await EmberTokensManager.saveTokens(ezsp, Buffer.from(eui64, 'hex').reverse());
-    return { eui64, tokens: tokens.toString('hex') };
 }
 
 const apsObservers = new WeakMap();

@@ -69,7 +69,7 @@ Stdin, stdout, stderr, and local socket clients stay open during recovery. Inter
 
 #### Reset an adapter
 
-`ember-router reset -p <path> --yes` leaves the saved Zigbee network, then resets the adapter's NVM3 tokens. If there is no saved network, it resets the tokens directly. This erases persisted adapter state. Back up tokens with ember-zli first if you need to restore that state.
+`ember-router reset -p <path> --yes` leaves the saved Zigbee network, then resets the adapter's NVM3 tokens. If there is no saved network, it resets the tokens directly. This erases persisted adapter state. [Back up the tokens](#back-up-and-restore-tokens) first if you need to restore that state.
 
 Use `--log-level info` to print the adapter's EUI64, also called EUID, on stderr after a successful reset.
 
@@ -77,12 +77,20 @@ Use `--log-level info` to print the adapter's EUI64, also called EUID, on stderr
 - `--preserve-frame-counters` keeps the outgoing network and APS frame counter tokens.
 - `--preserve-boot-counter` keeps the stack boot counter token.
 
-#### Back up tokens
+#### Back up and restore tokens
 
-`ember-router tokens -p <path>` reads the adapter's NVM3 tokens and writes them as a hex string, in the same format as `ember-zli stack token backup` (and restorable with `ember-zli stack token restore`). The backup carries the adapter's identity (EUI-64, short address, PAN) and the outgoing network and APS frame counters, which ViLocal's active-sniffing mode uses to build and sign frames. Keep the backup private: it contains the network key.
+`ember-router tokens -p <path>` reads the adapter's NVM3 tokens and writes them as a hex string, in the same format as `ember-zli stack token backup`. The backup carries the adapter's identity (EUI-64, short address, PAN) and the outgoing network and APS frame counters, which ViLocal's active-sniffing mode uses to send as the adapter. Keep the backup private: it contains the network key.
+
+`ember-router tokens -p <path> --restore <file>` writes such a backup back to the adapter, for example the file ViLocal kept up to date while actively sniffing, before you use the adapter as a router again. To protect the adapter's identity on the network, the restore refuses a backup that:
+
+- was taken from another adapter (its EUI-64 differs), or
+- would set the outgoing network or APS frame counter lower than the adapter's, which the network would reject as replayed messages. In that case the adapter is already ahead of the backup and needs no restore.
+
+Afterwards the restored tokens are read back from the adapter to confirm them. Backups of the same format from other tools, such as `ember-zli stack token backup`, can be restored as long as they pass these checks.
 
 - `-o, --out <file>` writes the hex backup to a file (default: stdout).
-- Use `--log-level info` to print the adapter's EUI64 on stderr.
+- `--restore <file>` restores a hex backup instead of creating one.
+- Use `--log-level info` to print the adapter's EUI64 on stderr, and after a restore its outgoing network frame counter.
 
 ### Examples
 
@@ -107,6 +115,9 @@ ember-router reset -p tcp://192.168.1.42:6638 --yes --log-level info
 
 # Back up the adapter's NVM3 tokens for ViLocal active sniffing
 ember-router tokens -p tcp://192.168.1.42:6638 -o router_tokens_backup.nvm3
+
+# Restore the tokens ViLocal kept up to date before using the adapter as a router again
+ember-router tokens -p tcp://192.168.1.42:6638 --restore router_tokens_backup.nvm3 --log-level info
 ```
 
 ## Binary packet format
@@ -155,6 +166,25 @@ Requests share a connection and run one at a time. The timeout is in millisecond
 A retry can recover a request that was lost in transit. A missing reply can also occur after the device has applied the command. In that case, the device may ignore the retry as a duplicate or process it again. Enable retries only for commands that are safe to replay.
 
 The package root exports the packet helpers. `encodePacket(packet)` produces request bytes, `decodePacket(bytes)` decodes one received packet, and `decodePackets(stream)` decodes a stream of packets.
+
+### Token backups in Node.js
+
+`ember-router/tokens` exports what the `tokens` command uses, so other tools can read and update a token backup without opening the adapter:
+
+```js
+import { readFileSync } from 'node:fs';
+import { NVM3KEY_STACK_NONCE_COUNTER, parseTokens, tokenData } from 'ember-router/tokens';
+
+const tokens = parseTokens(readFileSync('router_tokens_backup.nvm3', 'utf8'));
+const counter = tokenData(tokens, NVM3KEY_STACK_NONCE_COUNTER).readUInt32LE(0); // outgoing network frame counter
+```
+
+- `parseTokens(backup)` reads a hex string or Buffer into `{ nvm3Key, size, arraySize, data }` tokens, whose `data` can be changed in place. `serializeTokens(tokens)` writes them back into a backup.
+- `tokenData(tokens, nvm3Key)` returns a token's data, or `undefined`.
+- `NVM3KEY_STACK_NONCE_COUNTER`, `NVM3KEY_STACK_APS_FRAME_COUNTER`, `NVM3KEY_STACK_NODE_DATA` and `NVM3KEY_STACK_RESTORED_EUI64` are the NVM3 keys of the stack tokens that carry the adapter's identity and outgoing frame counters.
+- `backupTokens(ezsp, signal)` and `restoreTokens(ezsp, backup, signal)` run on an open EZSP connection, as the CLI does. `restoreTokens` applies the checks described in [Back up and restore tokens](#back-up-and-restore-tokens).
+
+Importing this module does not load the Zigbee stack.
 
 ### Read an attribute
 

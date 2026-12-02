@@ -1,6 +1,6 @@
 {
   "name": "ember-router",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "description": "ZigBee router CLI for EmberZNet-based adapters using ember-zli and zigbee-herdsman",
   "type": "module",
   "bin": "./index.js",
@@ -9,7 +9,8 @@
   },
   "exports": {
     ".": "./packet-codec.js",
-    "./client": "./router-client.js"
+    "./client": "./router-client.js",
+    "./tokens": "./tokens.js"
   },
   "files": [
     "/*.js",
