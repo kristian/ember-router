@@ -6,10 +6,13 @@ import { createRequire } from 'node:module';
 // outgoing frame counters, e.g. for ViLocal's active sniffing.
 
 // NVM3 keys of the stack tokens (as in zigbee-herdsman's tokensManager)
-export const NVM3KEY_STACK_NONCE_COUNTER = 0x0001e563; // outgoing network frame counter
+// outgoing network frame counter, in blocks of NONCE_COUNTER_BLOCK: the token holds the counter >> 12,
+// and each time the adapter starts its network it continues at the start of the next block
+export const NVM3KEY_STACK_NONCE_COUNTER = 0x0001e563;
 export const NVM3KEY_STACK_APS_FRAME_COUNTER = 0x0001e123; // outgoing APS frame counter
 export const NVM3KEY_STACK_NODE_DATA = 0x0001ee64; // PAN ID, radio power, channel, node ID, extended PAN ID
 export const NVM3KEY_STACK_RESTORED_EUI64 = 0x0001e12a; // the EUI64 the adapter uses (adopted on restore)
+export const NONCE_COUNTER_BLOCK = 0x1000; // size of a nonce counter block in the stack tokens
 
 const requireHere = createRequire(import.meta.url);
 const requireEmber = createRequire(requireHere.resolve('ember-zli'));
@@ -107,7 +110,7 @@ export async function restoreTokens(ezsp, backup, signal, tokensManager = emberT
             throw new Error(`Token backup has no outgoing ${name} frame counter.`);
         }
         if (from !== undefined && to < from) {
-            throw new Error(`Token backup would roll the outgoing ${name} frame counter back from ${from} to ${to}; the adapter is ahead of it.`);
+            throw new Error(`Token backup would roll the outgoing ${name} frame counter back (token ${from} to ${to}); the adapter is ahead of it.`);
         }
     }
 
@@ -120,5 +123,7 @@ export async function restoreTokens(ezsp, backup, signal, tokensManager = emberT
             throw new Error('The adapter did not take over the token backup.');
         }
     }
-    return { eui64, nwkFrameCounter: tokenData(tokens, NVM3KEY_STACK_NONCE_COUNTER).readUInt32LE(0) };
+    // the outgoing network frame counter the adapter continues at once it starts its network
+    const nwkFrameCounter = (tokenData(tokens, NVM3KEY_STACK_NONCE_COUNTER).readUInt32LE(0) + 1) * NONCE_COUNTER_BLOCK;
+    return { eui64, nwkFrameCounter };
 }

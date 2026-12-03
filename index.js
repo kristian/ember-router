@@ -294,7 +294,7 @@ async function run(options, mode, packet) {
         if (mode === 'tokens' && options.restore) {
             const { eui64, nwkFrameCounter } = await restoreTokens(session.ezsp, options.restoreTokens, session.signal);
             writeLog('info', `Adapter EUI64: ${eui64}`);
-            writeLog('info', `Restored NVM3 tokens from ${options.restore} (outgoing network frame counter ${nwkFrameCounter}).`);
+            writeLog('info', `Restored NVM3 tokens from ${options.restore}; the adapter continues at outgoing network frame counter ${nwkFrameCounter}.`);
             return;
         }
         if (mode === 'tokens') {

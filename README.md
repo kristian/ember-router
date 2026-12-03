@@ -79,7 +79,7 @@ Use `--log-level info` to print the adapter's EUI64, also called EUID, on stderr
 
 #### Back up and restore tokens
 
-`ember-router tokens -p <path>` reads the adapter's NVM3 tokens and writes them as a hex string, in the same format as `ember-zli stack token backup`. The backup carries the adapter's identity (EUI-64, short address, PAN) and the outgoing network and APS frame counters, which ViLocal's active-sniffing mode uses to send as the adapter. Keep the backup private: it contains the network key.
+`ember-router tokens -p <path>` reads the adapter's NVM3 tokens and writes them as a hex string, in the same format as `ember-zli stack token backup`. The backup carries the adapter's identity (EUI-64, short address, PAN) and the outgoing network and APS frame counters, which ViLocal's active-sniffing mode uses to send as the adapter. The network frame counter is stored in blocks of 4096: the token holds the counter shifted right by 12 bits. Each time the adapter starts its network, it continues at the start of the next block. Keep the backup private: it contains the network key.
 
 `ember-router tokens -p <path> --restore <file>` writes such a backup back to the adapter, for example the file ViLocal kept up to date while actively sniffing, before you use the adapter as a router again. To protect the adapter's identity on the network, the restore refuses a backup that:
 
@@ -90,7 +90,7 @@ Afterwards the restored tokens are read back from the adapter to confirm them. B
 
 - `-o, --out <file>` writes the hex backup to a file (default: stdout).
 - `--restore <file>` restores a hex backup instead of creating one.
-- Use `--log-level info` to print the adapter's EUI64 on stderr, and after a restore its outgoing network frame counter.
+- Use `--log-level info` to print the adapter's EUI64 on stderr, and after a restore the outgoing network frame counter it continues at.
 
 ### Examples
 
@@ -173,15 +173,16 @@ The package root exports the packet helpers. `encodePacket(packet)` produces req
 
 ```js
 import { readFileSync } from 'node:fs';
-import { NVM3KEY_STACK_NONCE_COUNTER, parseTokens, tokenData } from 'ember-router/tokens';
+import { NONCE_COUNTER_BLOCK, NVM3KEY_STACK_NONCE_COUNTER, parseTokens, tokenData } from 'ember-router/tokens';
 
 const tokens = parseTokens(readFileSync('router_tokens_backup.nvm3', 'utf8'));
-const counter = tokenData(tokens, NVM3KEY_STACK_NONCE_COUNTER).readUInt32LE(0); // outgoing network frame counter
+const block = tokenData(tokens, NVM3KEY_STACK_NONCE_COUNTER).readUInt32LE(0); // outgoing network frame counter >> 12
+const counter = (block + 1) * NONCE_COUNTER_BLOCK; // where the adapter continues when it next starts its network
 ```
 
 - `parseTokens(backup)` reads a hex string or Buffer into `{ nvm3Key, size, arraySize, data }` tokens, whose `data` can be changed in place. `serializeTokens(tokens)` writes them back into a backup.
 - `tokenData(tokens, nvm3Key)` returns a token's data, or `undefined`.
-- `NVM3KEY_STACK_NONCE_COUNTER`, `NVM3KEY_STACK_APS_FRAME_COUNTER`, `NVM3KEY_STACK_NODE_DATA` and `NVM3KEY_STACK_RESTORED_EUI64` are the NVM3 keys of the stack tokens that carry the adapter's identity and outgoing frame counters.
+- `NVM3KEY_STACK_NONCE_COUNTER`, `NVM3KEY_STACK_APS_FRAME_COUNTER`, `NVM3KEY_STACK_NODE_DATA` and `NVM3KEY_STACK_RESTORED_EUI64` are the NVM3 keys of the stack tokens that carry the adapter's identity and outgoing frame counters. `NONCE_COUNTER_BLOCK` (4096) is the size of the blocks the network frame counter token counts in.
 - `backupTokens(ezsp, signal)` and `restoreTokens(ezsp, backup, signal)` run on an open EZSP connection, as the CLI does. `restoreTokens` applies the checks described in [Back up and restore tokens](#back-up-and-restore-tokens).
 
 Importing this module does not load the Zigbee stack.

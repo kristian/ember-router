@@ -84,7 +84,8 @@ test("backupTokens saves the tokens for the adapter's EUI64", async () => {
 test("restores a backup of this adapter with counters at or ahead of the adapter's", async () => {
     const { state, restore } = adapter(blob({ nonce: 7266, aps: 3 }));
     const backup = blob({ nonce: 7300, aps: 30 });
-    assert.deepEqual(await restore(`${backup.toString("hex")}\n`), { eui64: EUI64, nwkFrameCounter: 7300 });
+    // the token holds the counter's block: the adapter continues at the start of the next one
+    assert.deepEqual(await restore(`${backup.toString("hex")}\n`), { eui64: EUI64, nwkFrameCounter: (7300 + 1) * 4096 });
     assert.deepEqual(state.restored, backup);
 
     const same = adapter(blob());
