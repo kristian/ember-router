@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import {
     NVM3KEY_STACK_APS_FRAME_COUNTER, NVM3KEY_STACK_NONCE_COUNTER, NVM3KEY_STACK_RESTORED_EUI64,
-    backupTokens, parseTokens, restoreTokens, serializeTokens, tokenData,
+    backupRollback, backupTokens, counterRollback, parseTokens, restoreTokens, serializeTokens, tokenData,
 } from "ember-router/tokens";
 
 const EUI64 = "dc8e95fffe828400"; // as ezspGetEui64 reports it, without 0x
@@ -38,7 +38,7 @@ function adapter(current, { ignoreRestore = false } = {}) {
         },
     };
     const signal = new AbortController().signal;
-    return { state, ezsp, tokensManager, restore: backup => restoreTokens(ezsp, backup, signal, tokensManager) };
+    return { state, ezsp, tokensManager, restore: (backup, options) => restoreTokens(ezsp, backup, signal, tokensManager, options) };
 }
 
 test("parseTokens reads a backup as hex or Buffer, and serializeTokens writes it back", () => {
@@ -105,6 +105,40 @@ test("refuses to roll an outgoing frame counter back", async () => {
         await assert.rejects(restore(blob(backup)), new RegExp(`roll the outgoing ${name} frame counter back`));
         assert.equal(state.restored, undefined);
     }
+});
+
+test("restores a backup that rolls a counter back only when forced, and says which", async () => {
+    const { state, restore } = adapter(blob({ nonce: 7300, aps: 30 }));
+    const backup = blob({ nonce: 7299, aps: 30 });
+    await assert.rejects(restore(backup), error => error.code === "COUNTER_ROLLBACK" && /(token 7300 to 7299)/.test(error.message));
+    assert.equal(state.restored, undefined);
+    assert.deepEqual(await restore(backup, { force: true }),
+        { eui64: EUI64, nwkFrameCounter: (7299 + 1) * 4096, rolledBack: { name: "network", from: 7300, to: 7299 } });
+    assert.deepEqual(state.restored, backup);
+});
+
+test("forcing a restore never takes over another adapter's identity", async () => {
+    const { state, restore } = adapter(blob());
+    await assert.rejects(restore(blob({ eui64: OTHER_EUI64, nonce: 9000 }), { force: true }), /belongs to/);
+    assert.equal(state.restored, undefined);
+});
+
+test("counterRollback names the first outgoing frame counter that would go down", () => {
+    const tokens = options => parseTokens(blob(options));
+    assert.deepEqual(counterRollback(tokens({ nonce: 9515 }), tokens({ nonce: 9514 })), { name: "network", from: 9515, to: 9514 });
+    assert.deepEqual(counterRollback(tokens({ aps: 30 }), tokens({ aps: 29 })), { name: "APS", from: 30, to: 29 });
+    assert.equal(counterRollback(tokens(), tokens()), undefined); // the same counters
+    assert.equal(counterRollback(tokens({ nonce: 9514, aps: 29 }), tokens({ nonce: 9515, aps: 30 })), undefined); // ahead
+});
+
+test("backupRollback finds a backup of the same adapter that is ahead of a new one, e.g. the file ViLocal kept up to date", () => {
+    // ViLocal kept the file at block 9515, while the adapter itself is still at 9514 (nothing restored since)
+    const kept = blob({ nonce: 9515 }).toString("hex");
+    assert.deepEqual(backupRollback(kept, blob({ nonce: 9514 })), { name: "network", from: 9515, to: 9514 });
+    assert.equal(backupRollback(kept, blob({ nonce: 9516 })), undefined); // the adapter ran as a router since
+    assert.equal(backupRollback(kept, blob({ nonce: 9515 })), undefined); // restored, but not started since
+    assert.equal(backupRollback(blob({ eui64: OTHER_EUI64, nonce: 9999 }).toString("hex"), blob()), undefined); // another adapter
+    assert.equal(backupRollback("not a token backup", blob()), undefined);
 });
 
 test("refuses input that is not a token backup", async () => {

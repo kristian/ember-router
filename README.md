@@ -88,8 +88,11 @@ After a successful reset it prints the adapter's EUI64, also called EUID, on std
 
 Afterwards the restored tokens are read back from the adapter to confirm them. Backups of the same format from other tools, such as `ember-zli stack token backup`, can be restored as long as they pass these checks.
 
+Backing up to an existing file is checked the other way round. If the file holds a backup of this adapter whose counters are ahead of the adapter's, overwriting it would roll them back, so the backup stops with an error and leaves the file as it is. This happens, for example, when ViLocal kept the file up to date while actively sniffing and the file was not restored to the adapter since. Keep the file in that case. It is still the adapter's latest state.
+
 - `-o, --out <file>` writes the hex backup to a file (default: stdout).
 - `--restore <file>` restores a hex backup instead of creating one.
+- `--force` overwrites a backup that is ahead of the adapter, or restores one that is behind it. Only use it if you know the counters do not matter, for example after the adapter has been used on another network. It never restores another adapter's backup.
 
 Both print the adapter's EUI64 on stderr. A restore also prints the outgoing network frame counter the adapter continues at.
 
@@ -184,7 +187,8 @@ const counter = (block + 1) * NONCE_COUNTER_BLOCK; // where the adapter continue
 - `parseTokens(backup)` reads a hex string or Buffer into `{ nvm3Key, size, arraySize, data }` tokens, whose `data` can be changed in place. `serializeTokens(tokens)` writes them back into a backup.
 - `tokenData(tokens, nvm3Key)` returns a token's data, or `undefined`.
 - `NVM3KEY_STACK_NONCE_COUNTER`, `NVM3KEY_STACK_APS_FRAME_COUNTER`, `NVM3KEY_STACK_NODE_DATA` and `NVM3KEY_STACK_RESTORED_EUI64` are the NVM3 keys of the stack tokens that carry the adapter's identity and outgoing frame counters. `NONCE_COUNTER_BLOCK` (4096) is the size of the blocks the network frame counter token counts in.
-- `backupTokens(ezsp, signal)` and `restoreTokens(ezsp, backup, signal)` run on an open EZSP connection, as the CLI does. `restoreTokens` applies the checks described in [Back up and restore tokens](#back-up-and-restore-tokens).
+- `backupTokens(ezsp, signal)` and `restoreTokens(ezsp, backup, signal)` run on an open EZSP connection, as the CLI does. `restoreTokens` applies the checks described in [Back up and restore tokens](#back-up-and-restore-tokens). Its fifth argument `{ force: true }` restores a backup that rolls a counter back, and its result then names that counter as `rolledBack`.
+- `counterRollback(from, to)` compares two parsed backups of the same adapter and returns the first outgoing frame counter `to` would set lower than `from`, as `{ name, from, to }`, or `undefined`. `backupRollback(existing, backup)` does the same check for writing `backup` over the content of an existing backup file, as the `tokens` command does before it overwrites one.
 
 Importing this module does not load the Zigbee stack.
 

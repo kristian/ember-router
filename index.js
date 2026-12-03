@@ -11,7 +11,7 @@ import { decodeSendPacket, encodePacketBytes, readPacketBytes } from './packet-i
 import { openRequestSocket } from './request-socket.js';
 import { setEmberLogLevel } from './silence-ember-zli.js';
 import { attachNetwork, capture, openRouter, resetRouter, answerCoordinatorRequests, sendPacket, SLStatus, Zcl } from './router.js';
-import { backupTokens, restoreTokens } from './tokens.js';
+import { backupRollback, backupTokens, restoreTokens } from './tokens.js';
 import { logger as emberLogger } from 'ember-zli';
 
 function integer(min, max) {
@@ -104,6 +104,17 @@ async function readWrites(send, signal) {
     } finally {
         abort[Symbol.dispose]();
         stdin.pause();
+    }
+}
+
+function readIfExists(file) {
+    try {
+        return readFileSync(file, 'utf8');
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return undefined;
+        }
+        throw error;
     }
 }
 
@@ -302,9 +313,19 @@ async function run(options, mode, packet) {
             return;
         }
         if (mode === 'tokens' && options.restore) {
-            const { eui64, nwkFrameCounter } = await restoreTokens(session.ezsp, options.restoreTokens, session.signal);
+            const { eui64, nwkFrameCounter, rolledBack } = await restoreTokens(session.ezsp, options.restoreTokens, session.signal,
+                undefined, { force: options.force }).catch(error => {
+                if (error.code === 'COUNTER_ROLLBACK') {
+                    error.message += ' It needs no restore. Pass --force to restore it anyway, e.g. if the adapter has been used on another network since.';
+                }
+                throw error;
+            });
             report(`Adapter EUI64: ${eui64}`);
             report(`Restored NVM3 tokens from ${options.restore}; the adapter continues at outgoing network frame counter ${nwkFrameCounter}.`);
+            if (rolledBack) {
+                writeLog('warning', `Rolled the outgoing ${rolledBack.name} frame counter back (token ${rolledBack.from} to ${rolledBack.to}), as forced. `
+                    + 'Unless the adapter has been used on another network since, the network rejects its messages as replays until it passes its old counter.');
+            }
             return;
         }
         if (mode === 'tokens') {
@@ -312,8 +333,19 @@ async function run(options, mode, packet) {
             report(`Adapter EUI64: ${eui64}`);
             // same format as `ember-zli stack token backup`: the hex of the token backup blob
             if (options.out) {
+                // e.g. the file ViLocal kept up to date while actively sniffing, if the adapter has not run as a router since
+                const rollback = options.existingBackup !== undefined && backupRollback(options.existingBackup, backup);
+                if (rollback && !options.force) {
+                    throw new Error(`${options.out} holds a backup of this adapter that is ahead of it (outgoing ${rollback.name} frame counter `
+                        + `token ${rollback.from}, the adapter's ${rollback.to}), for example the file ViLocal kept up to date while actively sniffing. `
+                        + 'Overwriting it would roll the counter back, and the network would reject the adapter\'s messages as replays. '
+                        + 'Keep the file, or restore it with --restore before you use the adapter as a router. Pass --force to overwrite it anyway.');
+                }
                 writeFileSync(options.out, backup.toString('hex'), 'utf8');
                 report(`Wrote NVM3 token backup to ${options.out}`);
+                if (rollback) {
+                    writeLog('warning', `Overwrote a backup that was ahead of the adapter (outgoing ${rollback.name} frame counter token ${rollback.from} to ${rollback.to}), as forced.`);
+                }
             } else {
                 process.stdout.write(`${backup.toString('hex')}\n`);
             }
@@ -476,13 +508,17 @@ program.command('reset').description('Leave the saved network and reset NVM3 tok
 program.command('tokens').description('Back up or restore the adapter NVM3 tokens (ember-zli format), e.g. for ViLocal active sniffing')
     .option('-o, --out <file>', 'Write the hex token backup to a file (default: stdout)')
     .option('--restore <file>', 'Restore a hex token backup taken from this adapter instead')
+    .option('--force', 'Overwrite a backup that is ahead of the adapter, or restore one that is behind it')
     .action((_options, command) => {
         const options = command.optsWithGlobals();
         if (options.restore && options.out) {
             command.error('Use either --out to back up or --restore to restore tokens, not both.');
         }
+        // read before the adapter is opened
         if (options.restore) {
-            options.restoreTokens = readFileSync(options.restore, 'utf8'); // before the adapter is opened
+            options.restoreTokens = readFileSync(options.restore, 'utf8');
+        } else if (options.out) {
+            options.existingBackup = readIfExists(options.out); // to check that the backup does not roll it back
         }
         return run(options, 'tokens');
     });

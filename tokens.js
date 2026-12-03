@@ -76,6 +76,36 @@ export function tokenData(tokens, nvm3Key) {
     return tokens.find(token => token.nvm3Key === nvm3Key)?.data;
 }
 
+const COUNTERS = [[NVM3KEY_STACK_NONCE_COUNTER, 'network'], [NVM3KEY_STACK_APS_FRAME_COUNTER, 'APS']];
+
+// The first outgoing frame counter that the tokens `to` would set lower than the tokens `from`
+// (both parsed backups of the same adapter): { name, from, to } with the token values, or undefined
+export function counterRollback(from, to) {
+    for (const [nvm3Key, name] of COUNTERS) {
+        const before = tokenData(from, nvm3Key)?.readUInt32LE(0), after = tokenData(to, nvm3Key)?.readUInt32LE(0);
+        if (before !== undefined && after !== undefined && after < before) {
+            return { name, from: before, to: after };
+        }
+    }
+    return undefined;
+}
+
+// Whether writing the token backup `backup` over `existing` (e.g. the content of the file it
+// is written to) rolls the outgoing frame counters of the same adapter back, as over the file
+// ViLocal's active sniffing kept ahead of the adapter: see counterRollback(). Undefined for
+// anything else, such as another adapter's backup or a file that is no token backup.
+export function backupRollback(existing, backup) {
+    let kept;
+    try {
+        kept = parseTokens(existing);
+    } catch {
+        return undefined;
+    }
+    const tokens = parseTokens(backup);
+    const eui64 = tokenData(tokens, NVM3KEY_STACK_RESTORED_EUI64);
+    return eui64 && tokenData(kept, NVM3KEY_STACK_RESTORED_EUI64)?.equals(eui64) ? counterRollback(kept, tokens) : undefined;
+}
+
 // Back up the adapter's tokens: its EUI64 and the token backup blob
 export async function backupTokens(ezsp, signal, tokensManager = emberTokensManager()) {
     signal.throwIfAborted();
@@ -88,8 +118,9 @@ export async function backupTokens(ezsp, signal, tokensManager = emberTokensMana
 // the file ViLocal's active sniffing kept up to date. The backup must carry this
 // adapter's EUI64, so it can never take over another adapter's identity, and must not
 // roll the outgoing network or APS frame counter back, or the network would reject the
-// adapter's frames as replays.
-export async function restoreTokens(ezsp, backup, signal, tokensManager = emberTokensManager()) {
+// adapter's frames as replays. `force` restores it even so (e.g. when the adapter has been
+// used on another network since); the result's `rolledBack` then names the counter.
+export async function restoreTokens(ezsp, backup, signal, tokensManager = emberTokensManager(), { force = false } = {}) {
     signal.throwIfAborted();
     const blob = toBuffer(backup);
     const tokens = parseTokens(blob);
@@ -102,28 +133,27 @@ export async function restoreTokens(ezsp, backup, signal, tokensManager = emberT
         throw new Error(`Token backup belongs to ${owner}, not to this adapter ${eui64}.`);
     }
 
-    const counters = [[NVM3KEY_STACK_NONCE_COUNTER, 'network'], [NVM3KEY_STACK_APS_FRAME_COUNTER, 'APS']];
-    const current = parseTokens(await tokensManager.saveTokens(ezsp, localEui64));
-    for (const [nvm3Key, name] of counters) {
-        const from = tokenData(current, nvm3Key)?.readUInt32LE(0), to = tokenData(tokens, nvm3Key)?.readUInt32LE(0);
-        if (to === undefined) {
+    for (const [nvm3Key, name] of COUNTERS) {
+        if (!tokenData(tokens, nvm3Key)) {
             throw new Error(`Token backup has no outgoing ${name} frame counter.`);
         }
-        if (from !== undefined && to < from) {
-            throw new Error(`Token backup would roll the outgoing ${name} frame counter back (token ${from} to ${to}); the adapter is ahead of it.`);
-        }
+    }
+    const rollback = counterRollback(parseTokens(await tokensManager.saveTokens(ezsp, localEui64)), tokens);
+    if (rollback && !force) {
+        throw Object.assign(new Error(`Token backup would roll the outgoing ${rollback.name} frame counter back `
+            + `(token ${rollback.from} to ${rollback.to}); the adapter is ahead of it.`), { code: 'COUNTER_ROLLBACK' });
     }
 
     signal.throwIfAborted();
     await tokensManager.restoreTokens(ezsp, blob);
     // restoreTokens only logs tokens it could not write, so read the result back
     const restored = parseTokens(await tokensManager.saveTokens(ezsp, localEui64));
-    for (const nvm3Key of [NVM3KEY_STACK_RESTORED_EUI64, ...counters.map(([nvm3Key]) => nvm3Key)]) {
+    for (const nvm3Key of [NVM3KEY_STACK_RESTORED_EUI64, ...COUNTERS.map(([nvm3Key]) => nvm3Key)]) {
         if (!tokenData(restored, nvm3Key)?.equals(tokenData(tokens, nvm3Key))) {
             throw new Error('The adapter did not take over the token backup.');
         }
     }
     // the outgoing network frame counter the adapter continues at once it starts its network
     const nwkFrameCounter = (tokenData(tokens, NVM3KEY_STACK_NONCE_COUNTER).readUInt32LE(0) + 1) * NONCE_COUNTER_BLOCK;
-    return { eui64, nwkFrameCounter };
+    return { eui64, nwkFrameCounter, ...(rollback && { rolledBack: rollback }) };
 }
