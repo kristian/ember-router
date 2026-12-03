@@ -1,6 +1,12 @@
 const BASIC = 0x0000;
 const IDENTIFY = 0x0003;
+const OTA = 0x0019;
 const THERMOSTAT = 0x0201;
+const TOUCHLINK = 0x1000;
+// The clusters of the router endpoint (see registerRouterEndpoints): a coordinator's interview discovers the
+// attributes of each, and removes the router again if one goes unanswered (Vitoconnect does for Touchlink)
+const SERVER_CLUSTERS = new Set([BASIC, IDENTIFY, TOUCHLINK]);
+const CLIENT_CLUSTERS = new Set([OTA, BASIC, IDENTIFY, THERMOSTAT]);
 const READ_ATTRIBUTES = 0x00;
 const IDENTIFY_EXTENSION = 0x4000;
 const COORDINATOR = 0x0000;
@@ -56,7 +62,7 @@ export function createCoordinatorResponder(manufacturerCode) {
         const frameType = control & 3;
         const offset = manufacturerSpecific ? 3 : 1;
         if (payload.length < offset + 2 || (control & 0xe0) || frameType > 1 ||
-            (cluster !== BASIC && cluster !== IDENTIFY && !(serverToClient && cluster === THERMOSTAT)) ||
+            !(serverToClient ? CLIENT_CLUSTERS : SERVER_CLUSTERS).has(cluster) ||
             (frameType === 1 && serverToClient)) {
             return;
         }

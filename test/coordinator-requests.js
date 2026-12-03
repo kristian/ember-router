@@ -207,7 +207,34 @@ test('registers responder clusters without losing standard endpoints or multicas
         });
         assert.deepEqual([...endpoints.keys()], [1, 242]);
         assert.deepEqual(groups.map(entry => entry.multicastId), [0, 901, 0x0b84]);
+
+        if (withResponder) {
+            // a coordinator's interview discovers the attributes of every cluster the endpoint has
+            const reply = createCoordinatorResponder(manufacturerCode);
+            const { input, output } = endpoints.get(1);
+            for (const [clusters, control] of [[input, 0x00], [output, 0x08]]) {
+                for (const cluster of clusters) {
+                    const answer = reply(cluster, Buffer.from([control, 0x40, 0x0c, 0, 0, 16]));
+                    assert.equal(answer?.payload.subarray(0, 4).toString('hex'), `${(control ^ 0x18).toString(16)}400d01`.padStart(8, '0'),
+                        `discovery of ${control ? 'client' : 'server'} cluster 0x${cluster.toString(16)}`);
+                }
+            }
+        }
     }
+});
+
+test('answers the attribute discovery of a Vitoconnect interview on Basic and Touchlink', () => {
+    const reply = createCoordinatorResponder(0x10f2);
+    // as captured: Discover Attributes on Basic, then with the Ubisys manufacturer code, then on Touchlink
+    assert.equal(reply(0, Buffer.from('006e0c000010', 'hex'))?.payload.toString('hex'),
+        '186e0d01000020010020030020040042050042070030fdff21');
+    assert.equal(reply(0, Buffer.from('04f2106f0c000010', 'hex'))?.payload.toString('hex'), '1cf2106f0d01');
+    assert.equal(reply(0x1000, Buffer.from('00700c000010', 'hex'))?.payload.toString('hex'), '18700d01');
+    assert.equal(reply(0x1000, Buffer.from('00710c000010', 'hex'))?.payload.toString('hex'), '18710d01');
+    assert.equal(reply(0x1000, Buffer.from('0072000000', 'hex'))?.payload.toString('hex'), '187201000086'); // no attributes
+    // clusters the endpoint does not have stay unanswered
+    assert.equal(reply(0x0006, Buffer.from('00730c000010', 'hex')), undefined);
+    assert.equal(reply(0x1000, Buffer.from('08740c000010', 'hex')), undefined); // no Touchlink client
 });
 
 test('responds while a client is waiting for its own reply from the coordinator', async t => {
