@@ -11,7 +11,9 @@ import { decodeSendPacket, encodePacketBytes, readPacketBytes } from './packet-i
 import { openRequestSocket } from './request-socket.js';
 import { setEmberLogLevel } from './silence-ember-zli.js';
 import { attachNetwork, capture, openRouter, resetRouter, answerCoordinatorRequests, sendPacket, SLStatus, Zcl } from './router.js';
-import { backupRollback, backupTokens, restoreTokens } from './tokens.js';
+import {
+    NVM3KEY_STACK_RESTORED_EUI64, backupRollback, backupTokens, parseTokens, restoreTokens, tokenData, tokenNetwork,
+} from './tokens.js';
 import { logger as emberLogger } from 'ember-zli';
 
 function integer(min, max) {
@@ -52,6 +54,25 @@ function writeLog(level, message, namespace, threshold = program.opts().logLevel
 // The result of join, reset and tokens: always shown on stderr, whatever --log-level
 function report(message) {
     process.stderr.write(`${message}\n`);
+}
+
+function describePan(panId, channel) {
+    return `PAN 0x${panId.toString(16)} on channel ${channel}.`;
+}
+
+// What the tokens command shows of a token backup: its network and, if asked for, the network key
+function reportNetwork(tokens, showNetworkKey) {
+    const network = tokenNetwork(tokens);
+    if (!network) {
+        report('The tokens hold no network.');
+        return;
+    }
+    report(`Network: ${describePan(network.panId, network.channel)}`);
+    if (showNetworkKey) {
+        report(network.networkKey
+            ? `Network key: ${network.networkKey.toString('hex')} (key sequence number ${network.keySequenceNumber}). Keep it private.`
+            : 'The tokens hold no network key.');
+    }
 }
 
 function createSender(ezsp, timeout, signal) {
@@ -258,7 +279,7 @@ async function run(options, mode, packet) {
                     startAnswering();
                 }
                 captureReady = true;
-                const pan = `PAN 0x${network.panId.toString(16)} on channel ${network.radioChannel}.`;
+                const pan = describePan(network.panId, network.radioChannel);
                 if (join) {
                     report(`Joined ${pan}`);
                 } else {
@@ -321,6 +342,7 @@ async function run(options, mode, packet) {
                 throw error;
             });
             report(`Adapter EUI64: ${eui64}`);
+            reportNetwork(parseTokens(options.restoreTokens), options.showNetworkKey);
             report(`Restored NVM3 tokens from ${options.restore}; the adapter continues at outgoing network frame counter ${nwkFrameCounter}.`);
             if (rolledBack) {
                 writeLog('warning', `Rolled the outgoing ${rolledBack.name} frame counter back (token ${rolledBack.from} to ${rolledBack.to}), as forced. `
@@ -331,8 +353,11 @@ async function run(options, mode, packet) {
         if (mode === 'tokens') {
             const { eui64, backup } = await backupTokens(session.ezsp, session.signal);
             report(`Adapter EUI64: ${eui64}`);
+            reportNetwork(parseTokens(backup), options.showNetworkKey);
             // same format as `ember-zli stack token backup`: the hex of the token backup blob
-            if (options.out) {
+            if (options.out === '-') {
+                process.stdout.write(`${backup.toString('hex')}\n`);
+            } else if (options.out) {
                 // e.g. the file ViLocal kept up to date while actively sniffing, if the adapter has not run as a router since
                 const rollback = options.existingBackup !== undefined && backupRollback(options.existingBackup, backup);
                 if (rollback && !options.force) {
@@ -346,8 +371,6 @@ async function run(options, mode, packet) {
                 if (rollback) {
                     writeLog('warning', `Overwrote a backup that was ahead of the adapter (outgoing ${rollback.name} frame counter token ${rollback.from} to ${rollback.to}), as forced.`);
                 }
-            } else {
-                process.stdout.write(`${backup.toString('hex')}\n`);
             }
             return;
         }
@@ -425,7 +448,8 @@ const program = new Command().name('ember-router').version(packageJson.version)
     .addOption(new Option('--log-level <level>', 'Minimum severity for stderr logs').choices(logLevels).default('warn'));
 
 program.hook('preAction', (_program, command) => {
-    if (!['encode', 'decode'].includes(command.name()) && !command.optsWithGlobals().path) {
+    const options = command.optsWithGlobals();
+    if (!['encode', 'decode'].includes(command.name()) && !options.path && !(command.name() === 'tokens' && options.from)) {
         command.error("error: required option '-p, --path <path>' not specified");
     }
 });
@@ -505,19 +529,33 @@ program.command('reset').description('Leave the saved network and reset NVM3 tok
         return run(options, 'reset');
     });
 
-program.command('tokens').description('Back up or restore the adapter NVM3 tokens (ember-zli format), e.g. for ViLocal active sniffing')
-    .option('-o, --out <file>', 'Write the hex token backup to a file (default: stdout)')
+program.command('tokens').description('Show, back up or restore the adapter NVM3 tokens (ember-zli format), e.g. for ViLocal active sniffing')
+    .option('-o, --out <file>', 'Write the hex token backup to a file, or - for stdout')
     .option('--restore <file>', 'Restore a hex token backup taken from this adapter instead')
+    .option('--from <file>', 'Show what a hex token backup holds instead of reading the adapter')
+    .option('--show-network-key', 'Also print the network key')
     .option('--force', 'Overwrite a backup that is ahead of the adapter, or restore one that is behind it')
     .action((_options, command) => {
         const options = command.optsWithGlobals();
         if (options.restore && options.out) {
             command.error('Use either --out to back up or --restore to restore tokens, not both.');
         }
+        if (options.from) {
+            if (options.path || options.out || options.restore || options.force) {
+                command.error('--from shows a token backup instead of the adapter; use it without --path, --out, --restore and --force.');
+            }
+            const tokens = parseTokens(readFileSync(options.from, 'utf8'));
+            const eui64 = tokenData(tokens, NVM3KEY_STACK_RESTORED_EUI64);
+            if (eui64) {
+                report(`Adapter EUI64: ${Buffer.from(eui64).reverse().toString('hex')}`);
+            }
+            reportNetwork(tokens, options.showNetworkKey);
+            return;
+        }
         // read before the adapter is opened
         if (options.restore) {
             options.restoreTokens = readFileSync(options.restore, 'utf8');
-        } else if (options.out) {
+        } else if (options.out && options.out !== '-') {
             options.existingBackup = readIfExists(options.out); // to check that the backup does not roll it back
         }
         return run(options, 'tokens');

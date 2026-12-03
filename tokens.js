@@ -12,6 +12,7 @@ export const NVM3KEY_STACK_NONCE_COUNTER = 0x0001e563;
 export const NVM3KEY_STACK_APS_FRAME_COUNTER = 0x0001e123; // outgoing APS frame counter
 export const NVM3KEY_STACK_NODE_DATA = 0x0001ee64; // PAN ID, radio power, channel, node ID, extended PAN ID
 export const NVM3KEY_STACK_RESTORED_EUI64 = 0x0001e12a; // the EUI64 the adapter uses (adopted on restore)
+export const NVM3KEY_STACK_KEYS = 0x0001eb79; // network key and its sequence number
 export const NONCE_COUNTER_BLOCK = 0x1000; // size of a nonce counter block in the stack tokens
 
 const requireHere = createRequire(import.meta.url);
@@ -74,6 +75,24 @@ export function serializeTokens(tokens) {
 // The data of the token with the given NVM3 key, or undefined
 export function tokenData(tokens, nvm3Key) {
     return tokens.find(token => token.nvm3Key === nvm3Key)?.data;
+}
+
+// The network the tokens hold: { panId, channel }, plus { networkKey, keySequenceNumber } if
+// they carry its key, or undefined if they hold no network (e.g. after a reset)
+export function tokenNetwork(tokens) {
+    // tokTypeStackNodeData: panId (uint16le), radioTxPower, radioFreqChannel, ...
+    const nodeData = tokenData(tokens, NVM3KEY_STACK_NODE_DATA);
+    if (!nodeData || nodeData.length < 4) {
+        return undefined;
+    }
+    const panId = nodeData.readUInt16LE(0), channel = nodeData[3];
+    if (panId === 0xffff || channel < 11 || channel > 26) {
+        return undefined;
+    }
+    // tokTypeStackKeys: networkKey[16], activeKeySeqNum (backupTokens exports the key from secure storage into it)
+    const keys = tokenData(tokens, NVM3KEY_STACK_KEYS);
+    const networkKey = keys?.length >= 17 && keys.subarray(0, 16).some(byte => byte) ? Buffer.from(keys.subarray(0, 16)) : undefined;
+    return { panId, channel, ...(networkKey && { networkKey, keySequenceNumber: keys[16] }) };
 }
 
 const COUNTERS = [[NVM3KEY_STACK_NONCE_COUNTER, 'network'], [NVM3KEY_STACK_APS_FRAME_COUNTER, 'APS']];

@@ -19,6 +19,7 @@ ember-router read -p <path> [options]
 ember-router write -p <path> [options]
 ember-router reset -p <path> --yes [options]
 ember-router tokens -p <path> [options]
+ember-router tokens --from <file> [--show-network-key]
 ember-router encode
 ember-router decode
 ```
@@ -30,6 +31,8 @@ ember-router decode
 `write` resumes the saved network and sends a single packet or a batch from stdin. It exits after stdin closes and all submitted packets have been processed. Use `--listen-after-write` to keep it open for follow-up requests.
 
 When upgrading from 2.4.0, replace `--respond-basic-reads` in existing commands and scripts with `--answer-coordinator-requests`.
+
+When upgrading from 2.7, add `-o -` to `tokens` commands that read the backup from stdout, such as `ember-router tokens -p <path> > backup.nvm3`. Without `-o`, `tokens` now only shows what the tokens hold.
 
 ### Options
 
@@ -69,7 +72,7 @@ Stdin, stdout, stderr, and local socket clients stay open during recovery. Inter
 
 #### Reset an adapter
 
-`ember-router reset -p <path> --yes` leaves the saved Zigbee network, then resets the adapter's NVM3 tokens. If there is no saved network, it resets the tokens directly. This erases persisted adapter state. [Back up the tokens](#back-up-and-restore-tokens) first if you need to restore that state.
+`ember-router reset -p <path> --yes` leaves the saved Zigbee network, then resets the adapter's NVM3 tokens. If there is no saved network, it resets the tokens directly. This erases persisted adapter state. [Back up the tokens](#show-back-up-and-restore-tokens) first if you need to restore that state.
 
 After a successful reset it prints the adapter's EUI64, also called EUID, on stderr.
 
@@ -77,9 +80,11 @@ After a successful reset it prints the adapter's EUI64, also called EUID, on std
 - `--preserve-frame-counters` keeps the outgoing network and APS frame counter tokens.
 - `--preserve-boot-counter` keeps the stack boot counter token.
 
-#### Back up and restore tokens
+#### Show, back up and restore tokens
 
-`ember-router tokens -p <path>` reads the adapter's NVM3 tokens and writes them as a hex string, in the same format as `ember-zli stack token backup`. The backup carries the adapter's identity (EUI-64, short address, PAN) and the outgoing network and APS frame counters, which ViLocal's active-sniffing mode uses to send as the adapter. The network frame counter is stored in blocks of 4096: the token holds the counter shifted right by 12 bits. Each time the adapter starts its network, it continues at the start of the next block. Keep the backup private: it contains the network key.
+`ember-router tokens -p <path>` reads the adapter's NVM3 tokens and shows the adapter's EUI64 and the network it joined: its PAN ID and channel. It only reads, so it sends nothing and does not start the network. Add `--show-network-key` to also print the network key, for example to set up a sniffer such as ViLocal after you joined the adapter to the network. Keep the key private.
+
+`ember-router tokens -p <path> -o <file>` also writes the tokens to a file as a hex string, in the same format as `ember-zli stack token backup`. The backup carries the adapter's identity (EUI-64, short address, PAN) and the outgoing network and APS frame counters, which ViLocal's active-sniffing mode uses to send as the adapter. The network frame counter is stored in blocks of 4096: the token holds the counter shifted right by 12 bits. Each time the adapter starts its network, it continues at the start of the next block. Keep the backup private: it contains the network key.
 
 `ember-router tokens -p <path> --restore <file>` writes such a backup back to the adapter, for example the file ViLocal kept up to date while actively sniffing, before you use the adapter as a router again. To protect the adapter's identity on the network, the restore refuses a backup that:
 
@@ -90,11 +95,15 @@ Afterwards the restored tokens are read back from the adapter to confirm them. B
 
 Backing up to an existing file is checked the other way round. If the file holds a backup of this adapter whose counters are ahead of the adapter's, overwriting it would roll them back, so the backup stops with an error and leaves the file as it is. This happens, for example, when ViLocal kept the file up to date while actively sniffing and the file was not restored to the adapter since. Keep the file in that case. It is still the adapter's latest state.
 
-- `-o, --out <file>` writes the hex backup to a file (default: stdout).
+`ember-router tokens --from <file>` shows what a backup file holds instead of reading the adapter, for example while the adapter is busy sniffing. It needs no `-p`.
+
+- `-o, --out <file>` writes the hex backup to a file, or to stdout with `-o -`.
 - `--restore <file>` restores a hex backup instead of creating one.
+- `--from <file>` shows a hex backup instead of reading the adapter.
+- `--show-network-key` also prints the network key.
 - `--force` overwrites a backup that is ahead of the adapter, or restores one that is behind it. Only use it if you know the counters do not matter, for example after the adapter has been used on another network. It never restores another adapter's backup.
 
-Both print the adapter's EUI64 on stderr. A restore also prints the outgoing network frame counter the adapter continues at.
+Each form prints the adapter's EUI64 and its network on stderr, and the network key with `--show-network-key`. A restore also prints the outgoing network frame counter the adapter continues at.
 
 ### Examples
 
@@ -116,6 +125,9 @@ ember-router write -p tcp://192.168.1.42:6638 < requests.bin > capture.bin
 
 # Leave network, reset the adapter and print the EUI64
 ember-router reset -p tcp://192.168.1.42:6638 --yes
+
+# Show the channel and network key of the network the adapter joined
+ember-router tokens -p tcp://192.168.1.42:6638 --show-network-key
 
 # Back up the adapter's NVM3 tokens for ViLocal active sniffing
 ember-router tokens -p tcp://192.168.1.42:6638 -o router_tokens_backup.nvm3
@@ -186,8 +198,9 @@ const counter = (block + 1) * NONCE_COUNTER_BLOCK; // where the adapter continue
 
 - `parseTokens(backup)` reads a hex string or Buffer into `{ nvm3Key, size, arraySize, data }` tokens, whose `data` can be changed in place. `serializeTokens(tokens)` writes them back into a backup.
 - `tokenData(tokens, nvm3Key)` returns a token's data, or `undefined`.
-- `NVM3KEY_STACK_NONCE_COUNTER`, `NVM3KEY_STACK_APS_FRAME_COUNTER`, `NVM3KEY_STACK_NODE_DATA` and `NVM3KEY_STACK_RESTORED_EUI64` are the NVM3 keys of the stack tokens that carry the adapter's identity and outgoing frame counters. `NONCE_COUNTER_BLOCK` (4096) is the size of the blocks the network frame counter token counts in.
-- `backupTokens(ezsp, signal)` and `restoreTokens(ezsp, backup, signal)` run on an open EZSP connection, as the CLI does. `restoreTokens` applies the checks described in [Back up and restore tokens](#back-up-and-restore-tokens). Its fifth argument `{ force: true }` restores a backup that rolls a counter back, and its result then names that counter as `rolledBack`.
+- `NVM3KEY_STACK_NONCE_COUNTER`, `NVM3KEY_STACK_APS_FRAME_COUNTER`, `NVM3KEY_STACK_NODE_DATA` and `NVM3KEY_STACK_RESTORED_EUI64` are the NVM3 keys of the stack tokens that carry the adapter's identity and outgoing frame counters. `NVM3KEY_STACK_KEYS` holds the network key. `NONCE_COUNTER_BLOCK` (4096) is the size of the blocks the network frame counter token counts in.
+- `tokenNetwork(tokens)` returns the network the tokens hold as `{ panId, channel, networkKey, keySequenceNumber }`, without the last two if they carry no network key, or `undefined` if they hold no network.
+- `backupTokens(ezsp, signal)` and `restoreTokens(ezsp, backup, signal)` run on an open EZSP connection, as the CLI does. `restoreTokens` applies the checks described in [Show, back up and restore tokens](#show-back-up-and-restore-tokens). Its fifth argument `{ force: true }` restores a backup that rolls a counter back, and its result then names that counter as `rolledBack`.
 - `counterRollback(from, to)` compares two parsed backups of the same adapter and returns the first outgoing frame counter `to` would set lower than `from`, as `{ name, from, to }`, or `undefined`. `backupRollback(existing, backup)` does the same check for writing `backup` over the content of an existing backup file, as the `tokens` command does before it overwrites one.
 
 Importing this module does not load the Zigbee stack.

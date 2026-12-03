@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import {
-    NVM3KEY_STACK_APS_FRAME_COUNTER, NVM3KEY_STACK_NONCE_COUNTER, NVM3KEY_STACK_RESTORED_EUI64,
-    backupRollback, backupTokens, counterRollback, parseTokens, restoreTokens, serializeTokens, tokenData,
+    NVM3KEY_STACK_APS_FRAME_COUNTER, NVM3KEY_STACK_KEYS, NVM3KEY_STACK_NODE_DATA, NVM3KEY_STACK_NONCE_COUNTER, NVM3KEY_STACK_RESTORED_EUI64,
+    backupRollback, backupTokens, counterRollback, parseTokens, restoreTokens, serializeTokens, tokenData, tokenNetwork,
 } from "ember-router/tokens";
 
 const EUI64 = "dc8e95fffe828400"; // as ezspGetEui64 reports it, without 0x
 const OTHER_EUI64 = "0011223344556677";
+
+const NETWORK_KEY = "00112233445566778899aabbccddeeff"; // made up
 
 function uint32(value) {
     const buffer = Buffer.alloc(4);
@@ -22,6 +28,21 @@ function blob({ eui64 = EUI64, nonce = 7300, aps = 30 } = {}) {
         { nvm3Key: NVM3KEY_STACK_NONCE_COUNTER, size: 4, arraySize: 1, data: uint32(nonce) },
         { nvm3Key: NVM3KEY_STACK_APS_FRAME_COUNTER, size: 4, arraySize: 1, data: uint32(aps) },
     ]);
+}
+
+// the node data and network key tokens of an adapter joined to PAN 0x8cde on channel 19, as a router with node ID 0x1234
+function networkTokens({ panId = 0x8cde, channel = 19, networkKey = NETWORK_KEY, keySequenceNumber = 0 } = {}) {
+    const nodeData = Buffer.alloc(16);
+    nodeData.writeUInt16LE(panId, 0);
+    nodeData.writeInt8(5, 2); // radio power
+    nodeData[3] = channel;
+    nodeData[4] = 2; // stack profile
+    nodeData[5] = 2; // router
+    nodeData.writeUInt16LE(0x1234, 6);
+    return [
+        { nvm3Key: NVM3KEY_STACK_NODE_DATA, size: 16, arraySize: 1, data: nodeData },
+        { nvm3Key: NVM3KEY_STACK_KEYS, size: 17, arraySize: 1, data: Buffer.concat([Buffer.from(networkKey, "hex"), Buffer.from([keySequenceNumber])]) },
+    ];
 }
 
 // a fake adapter whose tokens restoreTokens replaces, unless the restore is ignored
@@ -151,4 +172,37 @@ test("refuses input that is not a token backup", async () => {
 test("reports a restore the adapter did not take over", async () => {
     const { restore } = adapter(blob({ nonce: 7266 }), { ignoreRestore: true });
     await assert.rejects(restore(blob()), /did not take over the token backup/);
+});
+
+test("tokenNetwork reads the PAN ID, channel and network key of the network the tokens hold", () => {
+    assert.deepEqual(tokenNetwork(networkTokens({ keySequenceNumber: 1 })),
+        { panId: 0x8cde, channel: 19, networkKey: Buffer.from(NETWORK_KEY, "hex"), keySequenceNumber: 1 });
+    // without a key, e.g. if the adapter could not export it
+    assert.deepEqual(tokenNetwork(networkTokens().slice(0, 1)), { panId: 0x8cde, channel: 19 });
+    assert.deepEqual(tokenNetwork(networkTokens({ networkKey: "00".repeat(16) })), { panId: 0x8cde, channel: 19 });
+    // no network, as after a reset
+    assert.equal(tokenNetwork(networkTokens({ panId: 0xffff, channel: 0 })), undefined);
+    assert.equal(tokenNetwork(parseTokens(blob())), undefined);
+});
+
+test("tokens --from shows a backup's adapter and network, and its key only when asked for", t => {
+    const dir = mkdtempSync(join(tmpdir(), "ember-router-tokens-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const file = join(dir, "backup.nvm3");
+    writeFileSync(file, serializeTokens([...parseTokens(blob()), ...networkTokens()]).toString("hex"));
+    const cli = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL("../index.js", import.meta.url)), "tokens", ...args], { encoding: "utf8" });
+
+    const shown = cli("--from", file);
+    assert.equal(shown.status, 0, shown.stderr);
+    assert.equal(shown.stdout, "");
+    assert.equal(shown.stderr, `Adapter EUI64: ${EUI64}\nNetwork: PAN 0x8cde on channel 19.\n`);
+
+    const withKey = cli("--from", file, "--show-network-key");
+    assert.equal(withKey.status, 0, withKey.stderr);
+    assert.equal(withKey.stdout, "");
+    assert.equal(withKey.stderr, `${shown.stderr}Network key: ${NETWORK_KEY} (key sequence number 0). Keep it private.\n`);
+
+    const conflict = cli("--from", file, "-o", join(dir, "copy.nvm3"));
+    assert.notEqual(conflict.status, 0);
+    assert.match(conflict.stderr, /--from shows a token backup instead of the adapter/);
 });
