@@ -1,6 +1,6 @@
 {
   "name": "ember-router",
-  "version": "2.7.1",
+  "version": "2.7.2",
   "description": "ZigBee router CLI for EmberZNet-based adapters using ember-zli and zigbee-herdsman",
   "type": "module",
   "bin": "./index.js",

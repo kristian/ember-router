@@ -49,6 +49,11 @@ function writeLog(level, message, namespace, threshold = program.opts().logLevel
     process.stderr.write(`${prefix}: ${text}\n`);
 }
 
+// The result of join, reset and tokens: always shown on stderr, whatever --log-level
+function report(message) {
+    process.stderr.write(`${message}\n`);
+}
+
 function createSender(ezsp, timeout, signal) {
     let tag = 0;
     let pending = Promise.resolve();
@@ -242,7 +247,12 @@ async function run(options, mode, packet) {
                     startAnswering();
                 }
                 captureReady = true;
-                writeLog('info', `${join ? 'Joined' : 'Resumed'} PAN 0x${network.panId.toString(16)} on channel ${network.radioChannel}.`);
+                const pan = `PAN 0x${network.panId.toString(16)} on channel ${network.radioChannel}.`;
+                if (join) {
+                    report(`Joined ${pan}`);
+                } else {
+                    writeLog('info', `Resumed ${pan}`);
+                }
             }
             return {
                 ...adapter,
@@ -287,23 +297,23 @@ async function run(options, mode, packet) {
         session.signal.throwIfAborted();
         if (mode === 'reset') {
             const eui64 = await resetRouter(session.ezsp, options, session.signal);
-            writeLog('info', 'Reset NVM3 tokens.');
-            writeLog('info', `Adapter EUI64: ${eui64}`);
+            report(`Adapter EUI64: ${eui64}`);
+            report('Reset NVM3 tokens.');
             return;
         }
         if (mode === 'tokens' && options.restore) {
             const { eui64, nwkFrameCounter } = await restoreTokens(session.ezsp, options.restoreTokens, session.signal);
-            writeLog('info', `Adapter EUI64: ${eui64}`);
-            writeLog('info', `Restored NVM3 tokens from ${options.restore}; the adapter continues at outgoing network frame counter ${nwkFrameCounter}.`);
+            report(`Adapter EUI64: ${eui64}`);
+            report(`Restored NVM3 tokens from ${options.restore}; the adapter continues at outgoing network frame counter ${nwkFrameCounter}.`);
             return;
         }
         if (mode === 'tokens') {
             const { eui64, backup } = await backupTokens(session.ezsp, session.signal);
-            writeLog('info', `Adapter EUI64: ${eui64}`);
+            report(`Adapter EUI64: ${eui64}`);
             // same format as `ember-zli stack token backup`: the hex of the token backup blob
             if (options.out) {
                 writeFileSync(options.out, backup.toString('hex'), 'utf8');
-                writeLog('info', `Wrote NVM3 token backup to ${options.out}`);
+                report(`Wrote NVM3 token backup to ${options.out}`);
             } else {
                 process.stdout.write(`${backup.toString('hex')}\n`);
             }

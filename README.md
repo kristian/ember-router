@@ -45,7 +45,7 @@ When upgrading from 2.4.0, replace `--respond-basic-reads` in existing commands 
 - `--expect <commandId>` for `read` and `run --socket` to select the ZCL reply command by decimal or `0x` value.
 - `--socket <path>` for `run` to accept requests over a local Unix domain socket or a Windows named pipe.
 - `-g, --graceful` for `run` and `write` to attempt one reconnect after adapter loss. Repeat as `-gg` to keep retrying.
-- `--log-level <level>` sets the minimum severity on stderr. The default, `warn`, shows warnings and errors. Use `error` for errors only, `info` to include messages such as “Resumed PAN”, or `debug` for adapter traces.
+- `--log-level <level>` sets the minimum severity on stderr. The default, `warn`, shows warnings and errors. Use `error` for errors only, `info` to include messages such as “Resumed PAN”, or `debug` for adapter traces. The results of `join`, `reset` and `tokens` are always printed on stderr, whatever the log level.
 
 #### Graceful reconnect
 
@@ -71,7 +71,7 @@ Stdin, stdout, stderr, and local socket clients stay open during recovery. Inter
 
 `ember-router reset -p <path> --yes` leaves the saved Zigbee network, then resets the adapter's NVM3 tokens. If there is no saved network, it resets the tokens directly. This erases persisted adapter state. [Back up the tokens](#back-up-and-restore-tokens) first if you need to restore that state.
 
-Use `--log-level info` to print the adapter's EUI64, also called EUID, on stderr after a successful reset.
+After a successful reset it prints the adapter's EUI64, also called EUID, on stderr.
 
 - `--yes` confirms the reset (required).
 - `--preserve-frame-counters` keeps the outgoing network and APS frame counter tokens.
@@ -90,7 +90,8 @@ Afterwards the restored tokens are read back from the adapter to confirm them. B
 
 - `-o, --out <file>` writes the hex backup to a file (default: stdout).
 - `--restore <file>` restores a hex backup instead of creating one.
-- Use `--log-level info` to print the adapter's EUI64 on stderr, and after a restore the outgoing network frame counter it continues at.
+
+Both print the adapter's EUI64 on stderr. A restore also prints the outgoing network frame counter the adapter continues at.
 
 ### Examples
 
@@ -111,13 +112,13 @@ ember-router run -p tcp://192.168.1.42:6638 < requests.bin > capture.bin
 ember-router write -p tcp://192.168.1.42:6638 < requests.bin > capture.bin
 
 # Leave network, reset the adapter and print the EUI64
-ember-router reset -p tcp://192.168.1.42:6638 --yes --log-level info
+ember-router reset -p tcp://192.168.1.42:6638 --yes
 
 # Back up the adapter's NVM3 tokens for ViLocal active sniffing
 ember-router tokens -p tcp://192.168.1.42:6638 -o router_tokens_backup.nvm3
 
 # Restore the tokens ViLocal kept up to date before using the adapter as a router again
-ember-router tokens -p tcp://192.168.1.42:6638 --restore router_tokens_backup.nvm3 --log-level info
+ember-router tokens -p tcp://192.168.1.42:6638 --restore router_tokens_backup.nvm3
 ```
 
 ## Binary packet format
